@@ -24,7 +24,8 @@ enum class AiProvider(
     val credit: String
 ) {
     OPENAI("openai", "ChatGPT (OpenAI)", "agent_ai_key_openai", "answers by ChatGPT"),
-    ANTHROPIC("anthropic", "Claude (Anthropic)", "agent_ai_key_anthropic", "answers by Claude");
+    ANTHROPIC("anthropic", "Claude (Anthropic)", "agent_ai_key_anthropic", "answers by Claude"),
+    GEMINI("gemini", "Gemini (Google)", "agent_ai_key_gemini", "answers by Gemini");
 
     companion object {
         val DEFAULT = OPENAI
@@ -175,6 +176,7 @@ object AgentAiService {
     // Swap either of these for a cheaper/faster model if the answers don't need to be this good
     private const val OPENAI_MODEL = "gpt-4o-mini"
     private const val ANTHROPIC_MODEL = "claude-opus-5"
+    private const val GEMINI_MODEL = "gemini-2.5-flash"
     private const val ANTHROPIC_VERSION = "2023-06-01"
     // Routes a refused answer to another model instead of coming back empty handed
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -221,6 +223,7 @@ object AgentAiService {
                 val reply = when (provider) {
                     AiProvider.OPENAI -> askOpenAi(apiKey, agent, question, history)
                     AiProvider.ANTHROPIC -> askAnthropic(apiKey, agent, question, history)
+                    AiProvider.GEMINI -> askGemini(apiKey, agent, question, history)
                 }
                 handler.post {
                     if (reply.isBlank()) {
@@ -308,6 +311,47 @@ object AgentAiService {
             ?.joinToString(" ")
             ?.trim()
             ?: ""
+    }
+
+    /** Google Gemini generateContent API; free-tier availability depends on the Google project. */
+    private fun askGemini(
+        apiKey: String,
+        agent: Agent,
+        question: String,
+        history: List<AgentAiMemory.Turn>
+    ): String {
+        val contents = history.map { turn ->
+            mapOf(
+                "role" to if (turn.role == ROLE_USER) "user" else "model",
+                "parts" to listOf(mapOf("text" to turn.text))
+            )
+        } + mapOf(
+            "role" to "user",
+            "parts" to listOf(mapOf("text" to question))
+        )
+        val body = JsonObject().apply {
+            add("systemInstruction", gson.toJsonTree(mapOf(
+                "parts" to listOf(mapOf("text" to systemPrompt(agent)))
+            )))
+            add("contents", gson.toJsonTree(contents))
+            add("generationConfig", gson.toJsonTree(mapOf("maxOutputTokens" to 500)))
+        }
+        val response = post(
+            url = "https://generativelanguage.googleapis.com/v1beta/models/$GEMINI_MODEL:generateContent",
+            headers = mapOf("x-goog-api-key" to apiKey),
+            body = body
+        )
+        val candidates = response.getAsJsonArray("candidates")
+        val first = if (candidates != null && candidates.size() > 0) candidates[0].asJsonObject else null
+        val parts = first?.getAsJsonObject("content")?.getAsJsonArray("parts")
+        val answer = parts?.mapNotNull { part ->
+            val obj = part.asJsonObject
+            obj.get("text")?.takeUnless { it.isJsonNull }?.asString
+        }?.joinToString(" ")?.trim().orEmpty()
+        if (answer.isEmpty() && response.has("promptFeedback")) {
+            throw Exception("Gemini did not answer. Check the prompt and API access.")
+        }
+        return answer
     }
 
     private fun post(url: String, headers: Map<String, String>, body: JsonObject): JsonObject {
