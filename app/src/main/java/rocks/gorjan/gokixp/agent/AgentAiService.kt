@@ -176,7 +176,7 @@ object AgentAiService {
     // Swap either of these for a cheaper/faster model if the answers don't need to be this good
     private const val OPENAI_MODEL = "gpt-4o-mini"
     private const val ANTHROPIC_MODEL = "claude-opus-5"
-    private const val GEMINI_MODEL = "gemini-2.5-flash"
+    private const val GEMINI_MODEL = "gemini-3.5-flash-lite"
     private const val ANTHROPIC_VERSION = "2023-06-01"
     // Routes a refused answer to another model instead of coming back empty handed
     private const val ANTHROPIC_FALLBACK_BETA = "server-side-fallback-2026-07-01"
